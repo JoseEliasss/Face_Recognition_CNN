@@ -1,0 +1,16 @@
+# ============================================================
+#  .env — Environment Variables
+#  Never commit this file to GitHub (it's in .gitignore)
+#  Copy this file and rename to .env, then fill in values
+# ============================================================
+
+# Paths to model artifacts
+MODEL_PATH=face_recognition_model.pkl
+LABELS_PATH=idx2label.npy
+
+# Server config
+SERVER_NAME=0.0.0.0
+SERVER_PORT=7860
+
+# Set to true to get a public Gradio share link
+SHARE=false
