@@ -19,6 +19,7 @@ import cv2
 import tempfile
 import collections
 import shutil
+import database as db
 
 # MoviePy import: supports both newer and older MoviePy installs
 try:
@@ -62,12 +63,13 @@ idx2label = list(np.load(LABELS_PATH, allow_pickle=True))
 
 print(f"  Classes : {len(idx2label)} identities")
 print(f"  Model   : {MODEL_PATH}")
+db.init_db()
 print(f"{'='*50}\n")
 
 
 # PREDICTION ENGINE
 
-def run_recognition(pil_img, top_k=DEFAULT_TOP_K, min_identity_conf=0):
+def run_recognition(pil_img, top_k=DEFAULT_TOP_K, min_identity_conf=0, source_type="image"):
     """
     Full pipeline: PIL image -> detect faces -> embed -> classify.
     Returns annotated image + per-face result list.
@@ -162,6 +164,14 @@ def run_recognition(pil_img, top_k=DEFAULT_TOP_K, min_identity_conf=0):
             "best_name"   : top_names[0],
             "best_conf"   : top_confs[0],
         })
+
+        db.save_prediction(
+            face_crop=face_crop,
+            person_name=top_names[0],
+            confidence=top_confs[0],
+            detection_confidence=float(prob) * 100,
+            source_type=source_type,
+        )
 
     if not face_results:
         return annotated, None, "Faces detected, but none matched above the recognition confidence threshold."
@@ -273,7 +283,8 @@ def process_video(video_path, top_k, frame_interval, min_confidence, progress=gr
             annotated, face_results, _ = run_recognition(
                 pil_img,
                 int(top_k),
-                min_identity_conf=min_confidence
+                min_identity_conf=min_confidence,
+                source_type="video",
             )
 
             if face_results:
@@ -640,6 +651,63 @@ def handle_video_click(video, top_k, frame_interval, min_conf, progress=gr.Progr
     return out_video, chart, report, status
 
 
+# HISTORY HANDLERS
+
+def handle_table_select(evt: gr.SelectData, shown_ids_list, person_filter):
+    # Column 5 is the "🗑 Delete" column — only act on that column
+    if evt.index and len(evt.index) == 2 and evt.index[1] == 5:
+        row_idx = evt.index[0]
+        if 0 <= row_idx < len(shown_ids_list):
+            db.delete_record(shown_ids_list[row_idx])
+    return load_history(person_filter or "All")
+
+
+def handle_delete_person(person_name):
+    if person_name and person_name != "All":
+        db.delete_person(person_name)
+    return load_history("All")
+
+
+def handle_clear_all():
+    db.delete_all()
+    return load_history("All")
+
+
+def load_history(person_filter="All"):
+    stats   = db.get_stats()
+    persons = db.get_all_persons()
+    choices = ["All"] + [p["person_name"] for p in persons]
+    preds   = db.get_predictions(person_filter, limit=60)
+
+    top_persons = "  ".join(
+        f"`{p['person_name']}` ({p['count']})" for p in persons[:8]
+    ) or "*none yet*"
+    stats_md = (
+        f"**Total stored:** `{stats['total_predictions']}`  |  "
+        f"**Unique persons:** `{stats['unique_persons']}`\n\n{top_persons}"
+    )
+
+    gallery = [
+        (p["image_path"], f"{p['person_name']} · {p['confidence']:.1f}%")
+        for p in preds if os.path.exists(p["image_path"])
+    ]
+
+    record_ids = []
+    table_data = []
+    for i, p in enumerate(preds[:30], 1):
+        record_ids.append(p["id"])
+        table_data.append([
+            i,
+            p["person_name"],
+            f"{p['confidence']:.1f}%",
+            p["source_type"],
+            p["created_at"][:19],
+            "🗑 Delete",
+        ])
+
+    return stats_md, gallery, table_data, gr.Dropdown(choices=choices, value=person_filter), record_ids
+
+
 # GRADIO UI
 
 CUSTOM_CSS = """
@@ -751,6 +819,72 @@ img { border-radius: 6px !important; }
 ::-webkit-scrollbar-track { background: #050D1A; }
 ::-webkit-scrollbar-thumb { background: #1A3050; border-radius: 3px; }
 ::-webkit-scrollbar-thumb:hover { background: #00FFB255; }
+
+/* History table */
+.hist-table-wrap {
+    background: #080F1D;
+    border: 1px solid #1A3050;
+    border-radius: 8px;
+    overflow: hidden;
+    margin-top: 4px;
+}
+.hist-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 0.82rem;
+}
+.hist-table th {
+    background: #0A1F3C;
+    color: #00FFB2;
+    padding: 10px 14px;
+    text-align: left;
+    border-bottom: 1px solid #1A3050;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    font-size: 0.74rem;
+}
+.hist-table td {
+    padding: 9px 14px;
+    border-bottom: 1px solid #0D1A2E;
+    color: #E8F4FD;
+    vertical-align: middle;
+}
+.hist-table tr:last-child td { border-bottom: none; }
+.hist-table tr:hover td { background: #0A1F3C55; }
+.delete-row-btn {
+    background: transparent !important;
+    border: 1px solid #FF4D6D66 !important;
+    color: #FF4D6D !important;
+    border-radius: 4px !important;
+    padding: 3px 10px !important;
+    cursor: pointer !important;
+    font-size: 0.78rem !important;
+    font-family: 'Share Tech Mono', monospace !important;
+    transition: all 0.2s !important;
+    white-space: nowrap !important;
+}
+.delete-row-btn:hover {
+    background: #FF4D6D22 !important;
+    border-color: #FF4D6D !important;
+    box-shadow: 0 0 8px #FF4D6D44 !important;
+}
+
+/* Gallery: fixed 200×200 thumbnails */
+#hist_gallery img {
+    width: 200px !important;
+    height: 200px !important;
+    object-fit: cover !important;
+}
+
+/* History Dataframe dark theme */
+#hist_table .table-wrap { background: #080F1D !important; border: 1px solid #1A3050 !important; border-radius: 8px !important; }
+#hist_table table { font-family: 'Share Tech Mono', monospace !important; font-size: 0.82rem !important; }
+#hist_table thead th { background: #0A1F3C !important; color: #00FFB2 !important; border-bottom: 1px solid #1A3050 !important; text-transform: uppercase !important; letter-spacing: 0.08em !important; font-size: 0.74rem !important; padding: 10px 14px !important; }
+#hist_table tbody td { background: #080F1D !important; color: #E8F4FD !important; border-bottom: 1px solid #0D1A2E !important; padding: 9px 14px !important; font-family: 'Share Tech Mono', monospace !important; }
+#hist_table tbody tr:hover td { background: #0A1F3C88 !important; }
+#hist_table tbody td:last-child { color: #FF4D6D !important; cursor: pointer !important; font-weight: bold !important; letter-spacing: 0.05em !important; }
+#hist_table tbody td:last-child:hover { color: #FF8FA3 !important; text-shadow: 0 0 8px #FF4D6D88 !important; }
 """
 
 # Build the interface
@@ -931,6 +1065,88 @@ with gr.Blocks(css=CUSTOM_CSS, title="Face Recognition System") as demo:
                                 value="*Upload a video and click Analyze to see who appears and when.*",
                                 elem_classes=["results-md"]
                             )
+
+        # HISTORY TAB
+        with gr.TabItem("🗄  History"):
+            with gr.Row():
+                hist_stats = gr.Markdown(
+                    "*Click Refresh to load history.*",
+                    elem_classes=["results-md"]
+                )
+
+            with gr.Row():
+                person_dd = gr.Dropdown(
+                    choices=["All"],
+                    value="All",
+                    label="Filter by person",
+                    interactive=True,
+                    scale=3,
+                )
+                refresh_btn = gr.Button(
+                    "⟳  REFRESH",
+                    variant="secondary",
+                    scale=1,
+                )
+                delete_person_btn = gr.Button(
+                    "🗑  DELETE PERSON",
+                    variant="stop",
+                    scale=1,
+                )
+                clear_all_btn = gr.Button(
+                    "⚠  CLEAR ALL",
+                    variant="stop",
+                    scale=1,
+                )
+
+            hist_gallery = gr.Gallery(
+                label="Stored Face Images",
+                show_label=True,
+                columns=6,
+                height=480,
+                object_fit="cover",
+                elem_id="hist_gallery",
+            )
+
+            hist_table = gr.Dataframe(
+                value=[],
+                headers=["#", "Person", "Confidence", "Source", "Timestamp", "Delete"],
+                datatype=["number", "str", "str", "str", "str", "str"],
+                interactive=False,
+                wrap=True,
+                elem_id="hist_table",
+            )
+
+            shown_ids_state = gr.State([])
+
+            refresh_btn.click(
+                fn=load_history,
+                inputs=[person_dd],
+                outputs=[hist_stats, hist_gallery, hist_table, person_dd, shown_ids_state],
+            )
+
+            person_dd.change(
+                fn=load_history,
+                inputs=[person_dd],
+                outputs=[hist_stats, hist_gallery, hist_table, person_dd, shown_ids_state],
+            )
+
+            delete_person_btn.click(
+                fn=handle_delete_person,
+                inputs=[person_dd],
+                outputs=[hist_stats, hist_gallery, hist_table, person_dd, shown_ids_state],
+            )
+
+            clear_all_btn.click(
+                fn=handle_clear_all,
+                inputs=[],
+                outputs=[hist_stats, hist_gallery, hist_table, person_dd, shown_ids_state],
+            )
+
+            hist_table.select(
+                fn=handle_table_select,
+                inputs=[shown_ids_state, person_dd],
+                outputs=[hist_stats, hist_gallery, hist_table, person_dd, shown_ids_state],
+            )
 
     # How it works section
     gr.HTML("""
