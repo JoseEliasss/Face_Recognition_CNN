@@ -133,6 +133,25 @@ def delete_person(person_name: str):
         pass
 
 
+def export_dataset_zip() -> str:
+    """
+    Zip face_db/images/ (already organised as <person>/<image>.jpg)
+    and return the path to the temporary zip file.
+    """
+    import tempfile, zipfile, pathlib
+
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".zip", prefix="face_dataset_")
+    tmp.close()
+
+    with zipfile.ZipFile(tmp.name, "w", zipfile.ZIP_DEFLATED) as zf:
+        base = pathlib.Path(IMGS_DIR)
+        for img_path in base.rglob("*"):
+            if img_path.is_file():
+                zf.write(img_path, img_path.relative_to(base.parent))
+
+    return tmp.name
+
+
 def delete_all():
     """Delete every prediction record and all stored face images."""
     conn = sqlite3.connect(DB_PATH)

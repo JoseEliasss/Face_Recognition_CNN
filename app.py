@@ -1097,6 +1097,16 @@ with gr.Blocks(css=CUSTOM_CSS, title="Face Recognition System") as demo:
                     variant="stop",
                     scale=1,
                 )
+                export_btn = gr.Button(
+                    "⬇  EXPORT DATASET",
+                    variant="secondary",
+                    scale=1,
+                )
+
+            export_file = gr.File(
+                label="Dataset ZIP — click to download",
+                visible=False,
+            )
 
             hist_gallery = gr.Gallery(
                 label="Stored Face Images",
@@ -1146,6 +1156,16 @@ with gr.Blocks(css=CUSTOM_CSS, title="Face Recognition System") as demo:
                 fn=handle_table_select,
                 inputs=[shown_ids_state, person_dd],
                 outputs=[hist_stats, hist_gallery, hist_table, person_dd, shown_ids_state],
+            )
+
+            def handle_export():
+                zip_path = db.export_dataset_zip()
+                return gr.File(value=zip_path, visible=True)
+
+            export_btn.click(
+                fn=handle_export,
+                inputs=[],
+                outputs=[export_file],
             )
 
     # How it works section
